@@ -56,21 +56,6 @@ begin
     raise exception 'Unsupported product image source';
   end if;
 
-  if exists (
-    select 1 from public.products
-    where workspace_id = target_workspace_id
-      and lower(name) = lower(product_name)
-      and lower(color) = lower(product_color)
-  ) then
-    raise exception 'A product with this model and color already exists';
-  end if;
-  if exists (
-    select 1 from public.products
-    where workspace_id = target_workspace_id
-      and upper(sku) = product_sku
-  ) then
-    raise exception 'A product with this SKU already exists';
-  end if;
 
   select id, contact_number, company
     into supplier_id, supplier_contact, supplier_company
@@ -224,23 +209,6 @@ begin
     raise exception 'Unsupported product image source';
   end if;
 
-  if exists (
-    select 1 from public.products
-    where workspace_id = target_workspace_id
-      and id <> target_product_id
-      and lower(name) = lower(product_name)
-      and lower(color) = lower(product_color)
-  ) then
-    raise exception 'Another product already uses this model and color';
-  end if;
-  if exists (
-    select 1 from public.products
-    where workspace_id = target_workspace_id
-      and id <> target_product_id
-      and upper(sku) = product_sku
-  ) then
-    raise exception 'Another product already uses this SKU';
-  end if;
 
   select id, contact_number, company
     into supplier_id, supplier_contact, supplier_company

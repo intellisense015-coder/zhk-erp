@@ -175,8 +175,6 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       const color = values.color.trim();
       const name = values.name.trim() || `${brand} ${model}`.trim();
       const sku = normalizeSku(values.sku || `${brand}-${model}-${color}-SKU`);
-      if (data.products.some((product) => normalizeName(product.name) === normalizeName(name) && normalizeName(product.color ?? "Unspecified") === normalizeName(color))) return { ok: false, message: "A product with this model and color already exists." };
-      if (data.products.some((product) => normalizeSku(product.sku) === sku)) return { ok: false, message: "A product with this SKU already exists." };
       const vendorName = values.vendorName.trim();
       const vendorContact = normalizeContact(values.vendorContactNumber);
       const vendorCompany = values.vendorCompany?.trim() ?? "";
@@ -230,8 +228,6 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       const color = values.color.trim();
       const name = values.name.trim() || `${brand} ${model}`.trim();
       const sku = normalizeSku(values.sku || `${brand}-${model}-${color}-SKU`);
-      const duplicate = data.products.find((product) => product.id !== id && ((normalizeName(product.name) === normalizeName(name) && normalizeName(product.color ?? "Unspecified") === normalizeName(color)) || normalizeSku(product.sku) === sku));
-      if (duplicate) return { ok: false, message: "Another product already uses this model/color or SKU." };
       const vendorName = values.vendorName.trim();
       const vendorContact = normalizeContact(values.vendorContactNumber);
       const vendorCompany = values.vendorCompany?.trim() ?? "";

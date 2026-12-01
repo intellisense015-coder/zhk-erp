@@ -30,10 +30,22 @@ test("latest migrations remain ordered and are present in the repository", async
     "20261123170000_remove_empty_product_after_purchase_cancellation.sql",
     "20261123180000_allow_non_capital_purchases.sql",
     "20261124100000_enforce_capital_edit_permissions.sql",
+    "20261201120000_allow_duplicate_product_variants.sql",
+    "20261201130000_remove_product_uniqueness_constraints.sql",
   ];
   const contents = await Promise.all(files.map(migration));
-  assert.equal(contents.length, 7);
+  assert.equal(contents.length, 9);
   assert.ok(contents.every((content) => content.trim().length > 0));
+});
+
+test("product writes do not enforce attribute or SKU uniqueness", async () => {
+  const schemaSql = await migration("20261030000000_initial_schema.sql");
+  const inventorySql = await migration("20261030010000_inventory_operations.sql");
+  const compatibilitySql = await migration("20261201120000_allow_duplicate_product_variants.sql");
+  assert.doesNotMatch(schemaSql, /unique\s*\(workspace_id,\s*sku\)/i);
+  assert.doesNotMatch(inventorySql, /product.*(?:model and color|SKU).*already exists/i);
+  assert.match(compatibilitySql, /drop index if exists public\.products_workspace_name_color_key/i);
+  assert.match(compatibilitySql, /drop constraint if exists products_workspace_id_sku_key/i);
 });
 
 test("permission enforcement avoids E-string backslash parsing and covers capital editing", async () => {

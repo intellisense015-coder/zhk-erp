@@ -10,6 +10,8 @@ import { brandLogoDomains, categories, formatCurrency, getCapitalSummary, getPro
 import { productSchema, type ProductFormValues } from "../../lib/validations";
 import { useErpStore } from "../../lib/erp-store";
 
+const OTHER_MODEL_VALUE = "__other_model__";
+
 const emptyProduct: ProductFormValues = {
   name: "Apple iPhone 16",
   sku: generatedSku("apple", "iPhone 16", ""),
@@ -70,10 +72,11 @@ type ProductSubmitValues = ProductFormValues & { capitalId?: string };
 type ProductFormModalProps = { open: boolean; product?: Product | null; onClose: () => void; onSubmit: (values: ProductSubmitValues) => { ok: true } | { ok: false; message: string } | void | Promise<{ ok: true } | { ok: false; message: string } | void>; serverError?: string | null; onDismissServerError?: () => void };
 
 export function ProductFormModal({ open, product, onClose, onSubmit, serverError, onDismissServerError }: ProductFormModalProps) {
-  const { suppliers, capitalAccounts, capitalEntries, transactions, supplierPayments, hydrated } = useErpStore();
+  const { products, suppliers, capitalAccounts, capitalEntries, transactions, supplierPayments, hydrated } = useErpStore();
   const { register, handleSubmit, formState: { errors, isSubmitting }, reset, setValue, control } = useForm<ProductFormValues>({ resolver: zodResolver(productSchema), defaultValues: product ? { ...product, brand: product.brand ?? "other", model: product.model ?? product.name, vendorName: product.vendorName ?? "", vendorContactNumber: product.vendorContactNumber ?? "", vendorCompany: product.vendorCompany ?? "", imageUrl: product.imageUrl ?? "", imageSource: product.imageSource } : emptyProduct });
   const brandValue = useWatch({ control, name: "brand" }) || emptyProduct.brand;
   const modelValue = useWatch({ control, name: "model" }) || "";
+  const modelNameValue = modelValue === OTHER_MODEL_VALUE ? "" : modelValue;
   const colorValue = useWatch({ control, name: "color" }) || "";
   const categoryValue = useWatch({ control, name: "category" }) || emptyProduct.category;
   const currentVendor = useWatch({ control, name: "vendorName" }) || "";
@@ -84,12 +87,14 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
   const [catalogModels, setCatalogModels] = useState<CatalogDevice[]>([]);
   const [catalogStatus, setCatalogStatus] = useState<"idle" | "ready" | "fallback">("idle");
   const selectedBrand = productBrands.find((item) => item.value === brandValue) ?? productBrands[0];
-  const catalogModel = catalogModels.find((item) => item.name.toLowerCase() === modelValue.toLowerCase());
+  const catalogModel = catalogModels.find((item) => item.name.toLowerCase() === modelNameValue.toLowerCase());
   const modelsForSelection = Array.from(new Map([
     ...selectedBrand.models.filter((item) => item.category === categoryValue).map((item) => [item.name.toLowerCase(), item] as const),
     ...catalogModels.filter((item) => item.category === categoryValue).map((item) => [item.name.toLowerCase(), { name: item.name, category: item.category }] as const),
+    ...products.filter((item) => item.brand === brandValue && item.category === categoryValue && item.model?.trim()).map((item) => { const model = item.model!.trim(); return [model.toLowerCase(), { name: model, category: item.category }] as const; }),
   ]).values());
-  const colorOptions = Array.from(new Set([...(catalogModel?.colors ?? []), ...getProductColorOptions(brandValue, modelValue, categoryValue, colorValue)]));
+  const showCustomModel = modelValue === OTHER_MODEL_VALUE || (Boolean(modelNameValue) && !modelsForSelection.some((item) => item.name.toLowerCase() === modelNameValue.toLowerCase()));
+  const colorOptions = Array.from(new Set([...(catalogModel?.colors ?? []), ...getProductColorOptions(brandValue, modelNameValue, categoryValue, colorValue)]));
   const vendorNames = Array.from(new Set(suppliers.map((supplier) => supplier.name.trim()).filter(Boolean))).sort((left, right) => left.localeCompare(right));
   const selectedSupplier = suppliers.find((supplier) => supplier.name.trim().toLowerCase() === currentVendor.trim().toLowerCase());
   const selectedVendor = selectedSupplier?.contactNumber?.trim() ? currentVendor : "__new_vendor__";
@@ -107,9 +112,9 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
   }, [product, reset, open, suppliers]);
 
   useEffect(() => {
-    setValue("name", composedName(brandValue, modelValue), { shouldValidate: true });
-    setValue("sku", generatedSku(brandValue, modelValue, colorValue), { shouldValidate: true });
-  }, [brandValue, modelValue, colorValue, setValue]);
+    setValue("name", composedName(brandValue, modelNameValue), { shouldValidate: true });
+    setValue("sku", generatedSku(brandValue, modelNameValue, colorValue), { shouldValidate: true });
+  }, [brandValue, modelNameValue, colorValue, setValue]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -137,9 +142,9 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
   }, [catalogModel, colorValue, setValue]);
 
   useEffect(() => {
-    if (!open || !modelValue || !selectedBrand.label) return undefined;
+    if (!open || !modelNameValue || !selectedBrand.label) return undefined;
     const controller = new AbortController();
-    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}&model=${encodeURIComponent(modelValue)}`, { signal: controller.signal })
+    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}&model=${encodeURIComponent(modelNameValue)}`, { signal: controller.signal })
       .then(async (response) => {
         const payload = await response.json() as { devices?: CatalogDevice[] };
         const device = payload.devices?.[0];
@@ -152,11 +157,15 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
         if (error instanceof DOMException && error.name === "AbortError") return;
       });
     return () => controller.abort();
-  }, [categoryValue, modelValue, open, selectedBrand.label, setValue]);
+  }, [categoryValue, modelNameValue, open, selectedBrand.label, setValue]);
 
   const editing = Boolean(product);
   const submit = async (values: ProductFormValues) => {
     setFormError(null);
+    if (values.model === OTHER_MODEL_VALUE || !values.model.trim()) {
+      setFormError("Model is required.");
+      return;
+    }
     if (!editing && values.inStockQuantity > 0 && !capitalId) {
       setFormError("Select a capital account for the opening stock.");
       return;
@@ -205,9 +214,23 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
             setValue("color", getProductColorOptions(brandValue, nextModel, nextCategory)[0] ?? "", { shouldDirty: true, shouldValidate: true });
           }}>{categories.slice(1).map((item) => <option key={item} value={item}>{item}</option>)}</SelectField>
 
-          <SelectField label="Model" searchable searchPlaceholder="Search models..." {...register("model")} value={modelValue} hint={errors.model?.message} onChange={(event) => { const nextModel = event.target.value; setValue("model", nextModel, { shouldDirty: true, shouldValidate: true }); setValue("imageUrl", "", { shouldDirty: true }); setValue("imageSource", undefined, { shouldDirty: true }); setValue("color", getProductColorOptions(brandValue, nextModel, categoryValue)[0] ?? "", { shouldDirty: true, shouldValidate: true }); }}>
-            {modelsForSelection.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}
-          </SelectField>
+          <div className="min-w-0">
+            <SelectField label="Model" searchable searchPlaceholder="Search models..." {...register("model")} value={showCustomModel ? OTHER_MODEL_VALUE : modelNameValue} hint={errors.model?.message} onChange={(event) => {
+              const nextModel = event.target.value;
+              if (nextModel === OTHER_MODEL_VALUE) {
+                setValue("model", OTHER_MODEL_VALUE, { shouldDirty: true, shouldValidate: true });
+                return;
+              }
+              setValue("model", nextModel, { shouldDirty: true, shouldValidate: true });
+              setValue("imageUrl", "", { shouldDirty: true });
+              setValue("imageSource", undefined, { shouldDirty: true });
+              setValue("color", getProductColorOptions(brandValue, nextModel, categoryValue)[0] ?? "", { shouldDirty: true, shouldValidate: true });
+            }}>
+              {modelsForSelection.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}
+              <option value={OTHER_MODEL_VALUE}>Other</option>
+            </SelectField>
+            {showCustomModel && <label className="product-custom-model-field"><span>Custom model</span><input autoFocus value={modelValue === OTHER_MODEL_VALUE ? "" : modelNameValue} onChange={(event) => setValue("model", event.target.value || OTHER_MODEL_VALUE, { shouldDirty: true, shouldValidate: true })} placeholder="Type a model name" aria-label="Custom model" /></label>}
+          </div>
           <div className="col-span-full">
             <SelectField label="Color" searchable searchPlaceholder="Search device colors..." {...register("color")} value={colorValue} hint={errors.color?.message} onChange={(event) => setValue("color", event.target.value, { shouldDirty: true, shouldValidate: true })}>
               {colorOptions.map((color) => <option key={color} value={color}>{color}</option>)}

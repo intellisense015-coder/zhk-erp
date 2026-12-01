@@ -50,11 +50,10 @@ create table public.products (
   received_quantity integer not null default 0 check (received_quantity >= 0),
   legacy_id text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (workspace_id, sku)
+  updated_at timestamptz not null default now()
 );
 
-create unique index products_workspace_name_color_key
+create index products_workspace_name_color_idx
   on public.products (workspace_id, lower(name), lower(color));
 
 create table public.customers (
