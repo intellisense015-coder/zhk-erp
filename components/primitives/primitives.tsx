@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ClipboardEventHandler, type InputHTMLAttributes, type SelectHTMLAttributes, type ReactNode } from "react";
+import { Children, isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ClipboardEventHandler, type InputHTMLAttributes, type SelectHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, Check, ChevronDown, Search } from "lucide-react";
 import { cn } from "./dialog";
@@ -50,16 +50,16 @@ export function SelectField({ label, hint, className = "", children, searchable 
   const selected = options.find((option) => option.value === selectedValue);
   const visibleOptions = searchable ? options.filter((option) => `${option.value} ${String(option.label)}`.toLowerCase().includes(query.toLowerCase())) : options;
 
-  const updatePosition = () => {
+  const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
     const menuHeight = menuRef.current?.getBoundingClientRect().height || Math.min(256, visibleOptions.length * 44 + (searchable ? 64 : 16));
     const opensAbove = rect.bottom + menuHeight + 8 > window.innerHeight && rect.top - menuHeight - 8 >= 16;
     setPosition({ top: opensAbove ? rect.top - menuHeight - 8 : rect.bottom + 8, left: Math.max(16, Math.min(rect.left, window.innerWidth - rect.width - 16)), width: rect.width });
-  };
+  }, [searchable, setPosition, visibleOptions.length]);
 
-  useLayoutEffect(() => { if (open) updatePosition(); }, [open, options.length, visibleOptions.length]);
+  useLayoutEffect(() => { if (open) updatePosition(); }, [open, options.length, updatePosition]);
   useEffect(() => {
     if (!open) return undefined;
     const closeOnOutside = (event: MouseEvent) => { if (!triggerRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false); };
@@ -69,7 +69,7 @@ export function SelectField({ label, hint, className = "", children, searchable 
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => { window.removeEventListener("mousedown", closeOnOutside); window.removeEventListener("keydown", closeOnEscape); window.removeEventListener("resize", updatePosition); window.removeEventListener("scroll", updatePosition, true); };
-  }, [open]);
+  }, [open, updatePosition]);
 
   const selectOption = (nextValue: string) => {
     if (value === undefined) setInternalValue(nextValue);

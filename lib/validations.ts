@@ -23,7 +23,13 @@ export const productSchema = z.object({
   costPrice: positiveNumber,
   sellingPrice: positiveNumber,
   inStockQuantity: nonNegativeNumber,
+  paidAmount: nonNegativeNumber,
   reorderLevel: nonNegativeNumber,
+}).superRefine((values, context) => {
+  const totalCost = values.costPrice * values.inStockQuantity;
+  if (values.paidAmount > totalCost) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["paidAmount"], message: "Amount paid cannot exceed the total cost." });
+  }
 });
 
 export const purchaseSchema = z.object({

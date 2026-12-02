@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -28,6 +29,7 @@ const emptyProduct: ProductFormValues = {
   costPrice: 1,
   sellingPrice: 1,
   inStockQuantity: 0,
+  paidAmount: 0,
   reorderLevel: 5,
 };
 
@@ -52,6 +54,10 @@ function parseNumberInput(value: string) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function isAbortedRequest(error: unknown) {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
+
 type CatalogDevice = { id: string; name: string; brand: string; category: string; imageUrl?: string; colors: string[] };
 
 function BrandOption({ brand }: { brand: (typeof productBrands)[number] }) {
@@ -65,7 +71,7 @@ function BrandOption({ brand }: { brand: (typeof productBrands)[number] }) {
   const hasLogo = logoIndex < logoSources.length;
   const logoUrl = logoSources[logoIndex];
 
-  return <span className="product-brand-option"><span className={`product-brand-logo ${hasLogo ? "" : "product-brand-fallback"}`}>{hasLogo ? <img src={logoUrl} alt={`${brand.label} logo`} aria-hidden="true" onError={() => setLogoIndex((current) => current + 1)} /> : brand.mark}</span><span>{brand.label}</span></span>;
+  return <span className="product-brand-option"><span className={`product-brand-logo ${hasLogo ? "" : "product-brand-fallback"}`}>{hasLogo ? <Image src={logoUrl} alt="" aria-hidden="true" width={17} height={17} unoptimized onError={() => setLogoIndex((current) => current + 1)} /> : brand.mark}</span><span>{brand.label}</span></span>;
 }
 
 type ProductSubmitValues = ProductFormValues & { capitalId?: string };
@@ -73,7 +79,7 @@ type ProductFormModalProps = { open: boolean; product?: Product | null; onClose:
 
 export function ProductFormModal({ open, product, onClose, onSubmit, serverError, onDismissServerError }: ProductFormModalProps) {
   const { products, suppliers, capitalAccounts, capitalEntries, transactions, supplierPayments, hydrated } = useErpStore();
-  const { register, handleSubmit, formState: { errors, isSubmitting }, reset, setValue, control } = useForm<ProductFormValues>({ resolver: zodResolver(productSchema), defaultValues: product ? { ...product, brand: product.brand ?? "other", model: product.model ?? product.name, vendorName: product.vendorName ?? "", vendorContactNumber: product.vendorContactNumber ?? "", vendorCompany: product.vendorCompany ?? "", imageUrl: product.imageUrl ?? "", imageSource: product.imageSource } : emptyProduct });
+  const { register, handleSubmit, formState: { errors, isSubmitting }, reset, setValue, control } = useForm<ProductFormValues>({ resolver: zodResolver(productSchema), defaultValues: product ? { ...product, paidAmount: 0, brand: product.brand ?? "other", model: product.model ?? product.name, vendorName: product.vendorName ?? "", vendorContactNumber: product.vendorContactNumber ?? "", vendorCompany: product.vendorCompany ?? "", imageUrl: product.imageUrl ?? "", imageSource: product.imageSource } : emptyProduct });
   const brandValue = useWatch({ control, name: "brand" }) || emptyProduct.brand;
   const modelValue = useWatch({ control, name: "model" }) || "";
   const modelNameValue = modelValue === OTHER_MODEL_VALUE ? "" : modelValue;
@@ -102,13 +108,20 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
   const totalCost = costPrice * quantity;
   const perPieceProfit = sellingPrice - costPrice;
   const [formError, setFormError] = useState<string | null>(null);
+  const [showSubmitLoading, setShowSubmitLoading] = useState(false);
   const [capitalId, setCapitalId] = useState("");
   const selectedCapital = capitalAccounts.find((account) => account.id === capitalId);
   const selectedCapitalAvailable = selectedCapital ? getCapitalSummary(selectedCapital.id, capitalEntries, transactions, supplierPayments).available : 0;
 
   useEffect(() => {
+    if (!isSubmitting) return undefined;
+    const timer = window.setTimeout(() => setShowSubmitLoading(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [isSubmitting]);
+
+  useEffect(() => {
     const supplier = product?.vendorName ? suppliers.find((item) => item.name.trim().toLowerCase() === product.vendorName?.trim().toLowerCase()) : undefined;
-    reset(product ? { ...product, brand: product.brand ?? "other", model: product.model ?? product.name, color: product.color ?? "Unspecified", vendorName: product.vendorName ?? "", vendorContactNumber: product.vendorContactNumber ?? supplier?.contactNumber ?? "", vendorCompany: product.vendorCompany ?? supplier?.company ?? "", imageUrl: product.imageUrl ?? "", imageSource: product.imageSource } : emptyProduct);
+    reset(product ? { ...product, paidAmount: 0, brand: product.brand ?? "other", model: product.model ?? product.name, color: product.color ?? "Unspecified", vendorName: product.vendorName ?? "", vendorContactNumber: product.vendorContactNumber ?? supplier?.contactNumber ?? "", vendorCompany: product.vendorCompany ?? supplier?.company ?? "", imageUrl: product.imageUrl ?? "", imageSource: product.imageSource } : emptyProduct);
   }, [product, reset, open, suppliers]);
 
   useEffect(() => {
@@ -118,20 +131,23 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
 
   useEffect(() => {
     if (!open) return undefined;
-    const controller = new AbortController();
-    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}`, { signal: controller.signal })
+    let disposed = false;
+    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}`)
       .then(async (response) => {
         const payload = await response.json() as { devices?: CatalogDevice[]; configured?: boolean };
         if (!response.ok || !payload.configured) throw new Error("Remote catalog is not configured");
+        if (disposed) return;
         setCatalogModels(payload.devices ?? []);
         setCatalogStatus("ready");
       })
       .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (isAbortedRequest(error) || disposed) return;
         setCatalogModels([]);
         setCatalogStatus("fallback");
       });
-    return () => controller.abort();
+    return () => {
+      disposed = true;
+    };
   }, [categoryValue, open, selectedBrand.label]);
 
   useEffect(() => {
@@ -143,25 +159,29 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
 
   useEffect(() => {
     if (!open || !modelNameValue || !selectedBrand.label) return undefined;
-    const controller = new AbortController();
-    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}&model=${encodeURIComponent(modelNameValue)}`, { signal: controller.signal })
+    let disposed = false;
+    fetch(`/api/device-catalog?manufacturer=${encodeURIComponent(selectedBrand.label)}&category=${encodeURIComponent(categoryValue)}&model=${encodeURIComponent(modelNameValue)}`)
       .then(async (response) => {
         const payload = await response.json() as { devices?: CatalogDevice[] };
         const device = payload.devices?.[0];
-        if (response.ok && device?.imageUrl) {
+        if (!disposed && response.ok && device?.imageUrl) {
           setValue("imageUrl", device.imageUrl, { shouldDirty: false });
           setValue("imageSource", "catalog", { shouldDirty: false });
         }
       })
       .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (isAbortedRequest(error) || disposed) return;
       });
-    return () => controller.abort();
+    return () => {
+      disposed = true;
+    };
   }, [categoryValue, modelNameValue, open, selectedBrand.label, setValue]);
 
   const editing = Boolean(product);
   const submit = async (values: ProductFormValues) => {
     setFormError(null);
+    setVendorError(null);
+    setShowSubmitLoading(false);
     if (values.model === OTHER_MODEL_VALUE || !values.model.trim()) {
       setFormError("Model is required.");
       return;
@@ -174,8 +194,12 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
       setVendorError("A unique supplier contact number is required for a new supplier.");
       return;
     }
-    setVendorError(null);
-    await onSubmit({ ...values, capitalId: !editing && values.inStockQuantity > 0 ? capitalId : undefined });
+    try {
+      const result = await onSubmit({ ...values, capitalId: !editing && values.inStockQuantity > 0 ? capitalId : undefined });
+      if (result && !result.ok) setFormError(result.message);
+    } catch (error) {
+      setFormError(error instanceof Error && error.message.trim() ? error.message : "We could not save this product. Please try again.");
+    }
   };
   const handleInvalid = (formErrors: FieldErrors<ProductFormValues>) => {
     const firstMessage = Object.values(formErrors).map((error) => error?.message).find((message): message is string => typeof message === "string" && message !== "Supplier is required");
@@ -261,6 +285,8 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
               {vendorNames.map((vendor) => <option key={vendor} value={vendor}>{vendor}</option>)}
           </SelectField>
 
+           {!editing && <Field className="product-modal-compact-label" label="Amount paid to supplier" type="number" min={0} step="0.01" {...register("paidAmount", { valueAsNumber: true })} hint={errors.paidAmount?.message} />}
+
           {showNewVendor ? <>
             <Field className="product-modal-compact-label" label="Full name" textOnly placeholder="e.g. Ahmed Khan" {...register("vendorName")} hint={errors.vendorName?.message === "Supplier is required" ? undefined : errors.vendorName?.message} />
             <Field className="product-modal-compact-label" label="Contact" type="tel" placeholder="e.g. 0300 1234567" {...register("vendorContactNumber")} hint={errors.vendorContactNumber?.message} />
@@ -274,7 +300,7 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
         <div className="product-calculation-card grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-end rounded-[16px] max-[520px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" aria-live="polite">
           <label className="product-calculation-field block min-w-0"><span>Per piece cost</span><Controller name="costPrice" control={control} render={({ field }) => <input {...field} className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] text-[var(--text-primary)] outline-none" type="text" inputMode="decimal" value={formatNumberInput(Number(field.value) || 0)} onChange={(event) => field.onChange(parseNumberInput(event.target.value))} aria-label="Per piece cost" />} />{errors.costPrice?.message && <small>{errors.costPrice.message}</small>}</label>
           <span className="product-calculation-symbol">×</span>
-          {editing ? <label className="product-calculation-field block min-w-0"><span>Current stock</span><input {...register("inStockQuantity", { valueAsNumber: true })} className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] text-[var(--text-primary)] outline-none" type="text" inputMode="numeric" value={formatNumberInput(quantity, 0)} readOnly aria-readonly="true" aria-label="Current stock" /><small className="block text-[10px] text-[var(--text-muted)]">Use Purchases → Edit purchase or Add stock to change inventory.</small></label> : <label className="product-calculation-field block min-w-0"><span>Quantity</span><Controller name="inStockQuantity" control={control} render={({ field }) => <input {...field} className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] text-[var(--text-primary)] outline-none" type="text" inputMode="numeric" value={formatNumberInput(Number(field.value) || 0, 0)} onChange={(event) => field.onChange(Math.max(0, Math.floor(parseNumberInput(event.target.value))))} aria-label="Quantity" />} />{errors.inStockQuantity?.message && <small>{errors.inStockQuantity.message}</small>}</label>}
+          {editing ? <label className="product-calculation-field block min-w-0"><span>Current stock</span><input {...register("inStockQuantity", { valueAsNumber: true })} className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] text-[var(--text-primary)] outline-none" type="text" inputMode="numeric" value={formatNumberInput(quantity, 0)} readOnly aria-readonly="true" aria-label="Current stock" /><small className="block text-[10px] text-[var(--text-muted)]">Use Inventory&apos;s product receiving workflow to change stock.</small></label> : <label className="product-calculation-field block min-w-0"><span>Quantity</span><Controller name="inStockQuantity" control={control} render={({ field }) => <input {...field} className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] text-[var(--text-primary)] outline-none" type="text" inputMode="numeric" value={formatNumberInput(Number(field.value) || 0, 0)} onChange={(event) => field.onChange(Math.max(0, Math.floor(parseNumberInput(event.target.value))))} aria-label="Quantity" />} />{errors.inStockQuantity?.message && <small>{errors.inStockQuantity.message}</small>}</label>}
           <span className="product-calculation-symbol">=</span>
           <label className="product-calculation-field block min-w-0 max-[520px]:col-span-full"><span>Total cost</span><input className="floating-input h-11 w-full rounded-[14px] px-4 text-[10px] font-semibold text-[var(--text-primary)] outline-none" value={formatCurrency(totalCost)} readOnly aria-label="Total cost" /></label>
         </div>
@@ -305,7 +331,7 @@ export function ProductFormModal({ open, product, onClose, onSubmit, serverError
       </section>
       <Field className="product-modal-compact-label" label="Reorder level" type="number" min={0} {...register("reorderLevel", { valueAsNumber: true })} hint={errors.reorderLevel?.message} />
       {vendorError && <p className="text-[10px] font-bold text-[var(--error)] sm:col-span-2">{vendorError}</p>}
-      <div className="primitive-dialog-actions px-0 pb-0 sm:col-span-2"><Button type="button" variant="secondary" className="cancel-button" onClick={onClose}>Cancel</Button><Button type="submit" variant="brand" disabled={isSubmitting}>{editing ? "Save changes" : "Add product"}</Button></div>
+      <div className="primitive-dialog-actions px-0 pb-0 sm:col-span-2"><Button type="button" variant="secondary" className="cancel-button" onClick={onClose}>Cancel</Button><Button type="submit" variant="brand" loading={isSubmitting && showSubmitLoading} disabled={isSubmitting}>{isSubmitting && showSubmitLoading ? (editing ? "Saving..." : "Adding product..." ) : (editing ? "Save changes" : "Add product")}</Button></div>
     </form>
   </Modal>;
 }

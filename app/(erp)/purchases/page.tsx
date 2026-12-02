@@ -6,16 +6,14 @@ import { useMemo, useState } from "react";
 import { KpiCard } from "../../../components/ui/kpi-card";
 import { Button } from "../../../components/primitives/button";
 import { ConfirmDialog, Modal, SelectField } from "../../../components/primitives/primitives";
-import { PurchaseFormModal } from "../../../components/erp/purchase-form-modal";
 import { PurchaseEditModal } from "../../../components/erp/purchase-edit-modal";
-import { ProductFormModal } from "../../../components/erp/product-form-modal";
 import { Notification, type NotificationVariant } from "../../../components/primitives/notification";
 import { DataTable, TableBadge } from "../../../components/primitives/table";
 import { formatCompactCurrency, formatCurrency, formatTransactionTime, getMonthOptions } from "../../../lib/erp-data";
 import { useErpStore } from "../../../lib/erp-store";
 
 export default function PurchasesPage() {
-  const { products, transactions, customers, suppliers, supplierPayments, addProduct, addPurchase, updatePurchase, cancelPurchase } = useErpStore();
+  const { products, transactions, customers, suppliers, supplierPayments, updatePurchase, cancelPurchase } = useErpStore();
   const router = useRouter();
   const purchases = useMemo(() => transactions.filter((transaction) => transaction.type === "purchase"), [transactions]);
   const monthOptions = useMemo(() => getMonthOptions(purchases), [purchases]);
@@ -35,14 +33,10 @@ export default function PurchasesPage() {
   const [draftSupplier, setDraftSupplier] = useState("all");
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [purchaseOpen, setPurchaseOpen] = useState(false);
-  const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ message: string; variant: NotificationVariant } | null>(null);
   const [editingPurchaseId, setEditingPurchaseId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<(typeof purchases)[number] | null>(null);
-  const [productOpen, setProductOpen] = useState(false);
-  const [productError, setProductError] = useState<string | null>(null);
 
   const visible = useMemo(() => purchases.filter((purchase) => {
     const matchesMonth = month === "all" || purchase.month === month;
@@ -70,15 +64,6 @@ export default function PurchasesPage() {
     setSupplier("all");
     setDraftMonth("all");
     setDraftSupplier("all");
-  };
-  const openPurchase = () => { setPurchaseError(null); setNotification(null); setPurchaseOpen(true); };
-  const closePurchase = () => { setPurchaseOpen(false); setPurchaseError(null); };
-  const openNewProduct = () => { closePurchase(); setProductError(null); setProductOpen(true); };
-  const saveProduct = async (values: Parameters<typeof addProduct>[0]) => { const result = await addProduct(values); if (!result.ok) { setProductError(result.message); return result; } setProductOpen(false); setProductError(null); setNotification({ variant: "success", message: "Product added successfully. Open Add stock to record its purchase." }); return result; };
-  const savePurchase = async (values: Parameters<typeof addPurchase>[0]) => {
-    const result = await addPurchase(values);
-    if (result.ok) { closePurchase(); setNotification({ variant: "success", message: "Stock added and purchase recorded successfully." }); }
-    else setPurchaseError(result.message);
   };
   const editingPurchase = editingPurchaseId ? purchases.find((purchase) => purchase.id === editingPurchaseId) ?? null : null;
   const editingProduct = editingPurchase ? products.find((product) => product.id === editingPurchase.productId) : undefined;
@@ -108,9 +93,6 @@ export default function PurchasesPage() {
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => { setDraftMonth(month); setDraftSupplier(supplier); setFilterOpen(true); }}>
             Filters
-          </Button>
-          <Button variant="brand" onClick={openPurchase}>
-            Add stock
           </Button>
         </div>
       </div>
@@ -148,7 +130,7 @@ export default function PurchasesPage() {
           searchable={false}
           paginationOnly
           keyExtractor={(purchase) => purchase.id}
-          emptyText="No purchase records found. Add stock from Inventory to create purchase history."
+          emptyText="No purchase records found. Add products from Inventory to create purchase history."
           columns={[
             { key: "name", header: "Product", width: "18%", sortable: true, accessor: (purchase) => <div><p className="font-semibold text-[var(--text-primary)]">{purchase.name}</p><p className="mt-1 text-[10px] font-medium text-[var(--text-secondary)]">{products.find((product) => product.id === purchase.productId)?.color || "Unspecified"}</p></div> },
             { key: "party", header: "Supplier", width: "13%", sortable: true, accessor: (purchase) => <span className="font-medium text-[var(--text-secondary)]">{purchase.party}</span> },
@@ -176,8 +158,6 @@ export default function PurchasesPage() {
         </div>
       </Modal>
 
-      <PurchaseFormModal open={purchaseOpen} onClose={closePurchase} onSubmit={savePurchase} onAddProduct={openNewProduct} serverError={purchaseError} onDismissServerError={() => setPurchaseError(null)} />
-      <ProductFormModal open={productOpen} onClose={() => { setProductOpen(false); setProductError(null); }} onSubmit={saveProduct} serverError={productError} onDismissServerError={() => setProductError(null)} />
       <PurchaseEditModal open={Boolean(editingPurchase)} productName={editingPurchase?.name ?? editingProduct?.name ?? "purchase"} purchaseQuantity={editingPurchase?.quantity ?? 1} purchaseUnitCost={editingPurchase?.unitCost ?? (editingPurchase?.quantity ? editingPurchase.amount / editingPurchase.quantity : 0)} paidAmount={editingPurchase?.paidAmount ?? 0} onClose={closeEdit} onSubmit={saveEdit} serverError={editError} onDismissServerError={() => setEditError(null)} />
       <ConfirmDialog open={Boolean(cancelTarget)} className="confirm-dialog purchase-cancel-confirm" title="Cancel purchase?" description={cancelTarget ? `${cancelTarget.name} will be removed from purchase history and its stock/capital reservation will be reversed. Do you want to continue?` : undefined} descriptionClassName="text-[var(--error)]" confirmLabel="Cancel purchase" onClose={() => setCancelTarget(null)} onConfirm={confirmCancel} />
       <Notification message={notification?.message} variant={notification?.variant ?? "success"} onDismiss={() => setNotification(null)} />

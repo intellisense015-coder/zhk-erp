@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  images: {
+    remotePatterns: [
+      { protocol: "https", hostname: "logo.clearbit.com" },
+      { protocol: "https", hostname: "cdn.simpleicons.org" },
+    ],
+  },
   async headers() {
     const isDevelopment = process.env.NODE_ENV === "development";
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();

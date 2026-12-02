@@ -16,6 +16,7 @@ const numericColumnKeys = new Set(["amount", "costPrice", "inStockQuantity", "ou
 const getColumnAlign = <T extends object>(column: TableColumn<T>) => column.align ?? (numericColumnKeys.has(column.key) ? "right" : "left");
 
 export function DataTable<T extends object>({ columns, data, keyExtractor, searchable = true, searchPlaceholder = "Search records...", searchKeys, onRowClick, rowClassName, loading = false, emptyText = "No records found.", actions, initialPageSize = 10, pageSizeOptions = [5, 10, 20, 50], paginationOnly = false, className, serverPagination }: DataTableProps<T> & { serverPagination?: ServerPagination }) {
+  "use no memo";
   const { hydrated } = useErpStore();
   const tableLoading = loading || !hydrated;
   const [searchQuery, setSearchQuery] = useState("");
@@ -34,6 +35,9 @@ export function DataTable<T extends object>({ columns, data, keyExtractor, searc
     meta: { source: column } satisfies TableColumnMeta<T>,
     cell: ({ row }) => column.accessor ? column.accessor(row.original) : String((row.original as Record<string, unknown>)[column.key] ?? "—"),
   })), [columns, serverPagination]);
+  // TanStack Table intentionally exposes mutable APIs that React Compiler cannot memoize safely.
+  // The component is opted out above, and this local suppression documents the library boundary.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: filteredData,
     columns: tableColumns,

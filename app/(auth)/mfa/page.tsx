@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "../../../components/primitives/button";
@@ -191,7 +192,7 @@ export default function MfaPage() {
 
         {isEnrollmentReady && (
           <div className="mfa-enrollment">
-            <div className="mfa-qr-frame"><img src={qrCode} alt="QR code for Solexa Microsoft Authenticator setup" width={220} height={220} /></div>
+            <div className="mfa-qr-frame"><Image src={qrCode} alt="QR code for Solexa Microsoft Authenticator setup" width={220} height={220} unoptimized /></div>
             <p className="mfa-helper">Open Microsoft Authenticator, scan this QR code, then enter the six-digit code it generates.</p>
             <p className="mfa-secret"><span>Microsoft Authenticator setup key</span><code>{secret}</code></p>
           </div>

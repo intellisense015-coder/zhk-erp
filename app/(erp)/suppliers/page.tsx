@@ -202,6 +202,7 @@ export default function SuppliersPage() {
             { key: "company", header: "Company", width: "18%", sortable: true, accessor: (row) => row.company || "—" },
             { key: "cnicNumber", header: "CNIC number", width: "16%", sortable: true, accessor: (row) => row.cnicNumber ? formatCnic(row.cnicNumber) : "—" },
             { key: "totalPurchased", header: "Purchased", width: "14%", align: "right", sortable: true, accessor: (row) => formatCurrency(row.totalPurchased) },
+            { key: "totalPaid", header: "Paid", width: "10%", align: "right", sortable: true, accessor: (row) => <span className="font-bold value-positive">{formatCurrency(row.totalPaid)}</span> },
             { key: "outstanding", header: "Outstanding", width: "12%", align: "right", sortable: true, accessor: (row) => <span className={row.outstanding > 0 ? "font-bold value-negative" : "font-bold value-positive"}>{formatCurrency(row.outstanding)}</span> },
             { key: "actions", header: "Actions", width: "16%", align: "right", accessor: (row) => <div className="table-row-actions" onClick={(event) => event.stopPropagation()}><button type="button" className="table-icon-button" aria-label={`Edit ${row.name}`} title="Edit supplier" onClick={() => openEdit(row)}><Pencil size={14} /></button><button type="button" className="table-icon-button disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Record payment for ${row.name}`} title={row.outstanding > 0 ? "Record payment" : "No outstanding balance"} disabled={row.outstanding <= 0} onClick={() => openPayment(row)}><CircleDollarSign size={14} /></button><button type="button" className="table-icon-danger" aria-label={`Delete ${row.name}`} title="Delete supplier" onClick={() => setDeleteTarget(row)}><Trash2 size={14} /></button></div> },
           ]}
@@ -263,7 +264,27 @@ function supplierPurchases(supplier: Supplier, transactions: Transaction[]) {
 function SupplierDetail({ supplier, transactions, payments }: { supplier: SupplierRow; transactions: Transaction[]; payments: SupplierPayment[] }) {
   const purchases = supplierPurchases(supplier, transactions);
   const supplierPayments = payments.filter((payment) => payment.supplierId === supplier.id);
-  return <div className="supplier-detail-content p-5"><div className="supplier-detail-summary"><Info label="Company" value={supplier.company || "Not set"} /><Info label="Contact number" value={supplier.contactNumber || "Not set"} /><Info label="CNIC number" value={supplier.cnicNumber ? formatCnic(supplier.cnicNumber) : "Not set"} /><Info label="Purchased" value={formatCurrency(supplier.totalPurchased)} /><Info label="Outstanding" value={formatCurrency(supplier.outstanding)} tone={supplier.outstanding > 0 ? "negative" : "positive"} /></div><div className="mt-5"><h3 className="text-sm font-black text-[var(--text-primary)]">Purchase history</h3>{purchases.length ? <div className="mt-3 grid gap-2">{purchases.map((purchase) => <div key={purchase.id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-soft)] p-3"><div><p className="text-xs font-bold text-[var(--text-primary)]">{purchase.name}</p><p className="mt-1 text-[10px] text-[var(--text-muted)]">{purchase.time} · {purchase.quantity} units</p></div><strong className="text-xs value-negative">{formatCurrency(purchase.amount)}</strong></div>)}</div> : <p className="mt-3 text-xs text-[var(--text-muted)]">No purchases recorded for this supplier.</p>}</div>{supplierPayments.length > 0 && <div className="mt-5"><h3 className="text-sm font-black text-[var(--text-primary)]">Payments</h3><div className="mt-3 grid gap-2">{supplierPayments.map((payment) => <div key={payment.id} className="flex items-center justify-between rounded-xl bg-[var(--surface-soft)] p-3"><span className="text-xs text-[var(--text-muted)]">{payment.time}{payment.note ? ` · ${payment.note}` : ""}</span><strong className="text-xs value-positive">{formatCurrency(payment.amount)}</strong></div>)}</div></div>}</div>;
+  return (
+    <div className="supplier-detail-content p-5">
+      <div className="supplier-detail-summary">
+        <Info label="Company" value={supplier.company || "Not set"} />
+        <Info label="Contact number" value={supplier.contactNumber || "Not set"} />
+        <Info label="CNIC number" value={supplier.cnicNumber ? formatCnic(supplier.cnicNumber) : "Not set"} />
+        <Info label="Purchased" value={formatCurrency(supplier.totalPurchased)} />
+        <Info label="Paid" value={formatCurrency(supplier.totalPaid)} tone="positive" />
+        <Info label="Outstanding" value={formatCurrency(supplier.outstanding)} tone={supplier.outstanding > 0 ? "negative" : "positive"} />
+      </div>
+      <div className="mt-5">
+        <h3 className="text-sm font-black text-[var(--text-primary)]">Purchase history</h3>
+        {purchases.length ? <div className="mt-3 grid gap-2">{purchases.map((purchase) => {
+          const paid = purchase.paidAmount ?? 0;
+          const due = purchase.outstandingAmount ?? Math.max(0, purchase.amount - paid);
+          return <div key={purchase.id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-soft)] p-3"><div><p className="text-xs font-bold text-[var(--text-primary)]">{purchase.name}</p><p className="mt-1 text-[10px] text-[var(--text-muted)]">{purchase.time} · {purchase.quantity} units · Paid {formatCurrency(paid)} · Due {formatCurrency(due)}</p></div><strong className="text-xs value-negative">{formatCurrency(purchase.amount)}</strong></div>;
+        })}</div> : <p className="mt-3 text-xs text-[var(--text-muted)]">No purchases recorded for this supplier.</p>}
+      </div>
+      {supplierPayments.length > 0 && <div className="mt-5"><h3 className="text-sm font-black text-[var(--text-primary)]">Payments</h3><div className="mt-3 grid gap-2">{supplierPayments.map((payment) => <div key={payment.id} className="flex items-center justify-between rounded-xl bg-[var(--surface-soft)] p-3"><span className="text-xs text-[var(--text-muted)]">{payment.time}{payment.note ? ` · ${payment.note}` : ""}</span><strong className="text-xs value-positive">{formatCurrency(payment.amount)}</strong></div>)}</div></div>}
+    </div>
+  );
 }
 
 function Info({ label, value, tone = "default" }: { label: string; value: string; tone?: "default" | "positive" | "negative" }) {

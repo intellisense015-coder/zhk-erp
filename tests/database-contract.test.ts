@@ -32,10 +32,19 @@ test("latest migrations remain ordered and are present in the repository", async
     "20261124100000_enforce_capital_edit_permissions.sql",
     "20261201120000_allow_duplicate_product_variants.sql",
     "20261201130000_remove_product_uniqueness_constraints.sql",
+    "20261202100000_record_product_supplier_payment.sql",
   ];
   const contents = await Promise.all(files.map(migration));
-  assert.equal(contents.length, 9);
+  assert.equal(contents.length, 10);
   assert.ok(contents.every((content) => content.trim().length > 0));
+});
+
+test("opening-stock product RPC records the amount paid with the supplier purchase", async () => {
+  const sql = await migration("20261202100000_record_product_supplier_payment.sql");
+  assert.match(sql, /opening_paid_amount numeric/i);
+  assert.match(sql, /amount paid cannot exceed the opening stock total/i);
+  assert.match(sql, /'paid_amount', opening_paid_amount/i);
+  assert.match(sql, /public\.record_purchase\(/i);
 });
 
 test("product writes do not enforce attribute or SKU uniqueness", async () => {

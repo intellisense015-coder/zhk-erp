@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { NumericInputGuard } from "../components/providers/numeric-input-guard";
+import { SingleClickGuard } from "../components/providers/single-click-guard";
 
 export const metadata: Metadata = {
   title: "Solexa by Intellisense | Inventory ERP",
@@ -13,5 +14,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: `(function(){try{localStorage.clear();}catch(e){}})();` }} /></head><body><NumericInputGuard />{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: `(function(){try{localStorage.clear();}catch(e){}})();` }} /></head><body><NumericInputGuard /><SingleClickGuard />{children}</body></html>;
 }

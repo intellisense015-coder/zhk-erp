@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getCapitalSummary, roundMoney, type CapitalAccount, type CapitalEntry, type Customer, type Expense, type Product, type SaleLineItem, type Supplier, type SupplierPayment, type Transaction } from "./erp-data";
 import { createInvoiceNumber } from "./invoice-utils";
-import type { ExchangeFormValues, ProductFormValues, PurchaseFormValues, SaleFormValues } from "./validations";
+import type { ExchangeFormValues, ProductFormValues, SaleFormValues } from "./validations";
 import type { RemoteResource } from "./supabase/erp-read";
 import { createSupabaseBrowserClient } from "./supabase/browser";
 import { isSupabaseConfigured } from "./supabase/config";
@@ -28,7 +28,6 @@ type StoreContextValue = StoreData & {
   addSupplier: (values: { name: string; contactNumber: string; company?: string; cnicNumber?: string; openingBalance?: number }) => Promise<{ ok: true; supplier?: Supplier } | { ok: false; message: string }>;
   updateSupplier: (id: string, values: { name: string; contactNumber: string; company?: string; cnicNumber?: string; openingBalance?: number }) => Promise<StoreResult>;
   deleteSupplier: (id: string) => Promise<StoreResult>;
-  addPurchase: (values: PurchaseFormValues) => Promise<{ ok: true } | { ok: false; message: string }>;
   updatePurchase: (id: string, values: { quantity: number; unitCost: number }) => Promise<StoreResult>;
   cancelPurchase: (id: string) => Promise<StoreResult>;
   addSale: (values: SaleFormValues) => Promise<StoreResult>;
@@ -48,6 +47,12 @@ type StoreContextValue = StoreData & {
 
 const emptyStore: StoreData = { products: [], transactions: [], customers: [], suppliers: [], supplierPayments: [], expenses: [], expenseCategories: [], capitalAccounts: [], capitalEntries: [] };
 const StoreContext = createContext<StoreContextValue | null>(null);
+const mutationKeys = [
+  "addProduct", "updateProduct", "deleteProduct", "addCustomer", "updateCustomer", "deleteCustomer",
+  "addSupplier", "updateSupplier", "deleteSupplier", "updatePurchase", "cancelPurchase",
+  "addSale", "addExchange", "addSupplierPayment", "addExpense", "addExpenseCategory", "updateExpense", "deleteExpense",
+  "addCapitalAccount", "updateCapitalAccount", "addCapitalEntry", "updateCapitalEntry", "addTransfer", "updateSale",
+] as const satisfies ReadonlyArray<keyof StoreContextValue>;
 
 function readableRpcError(message: string, fallback: string, operation?: string) {
   const cleaned = message.replace(/^.*?ERROR:\s*/i, "").trim();
@@ -160,11 +165,13 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
 
   const value = useMemo<StoreContextValue>(() => {
     const data = configured ? (remoteData ?? emptyStore) : storeData;
-    return ({
+    const nextValue = ({
     ...data,
     hydrated,
     addProduct: async (values) => {
       const initialStockTotal = roundMoney(values.inStockQuantity * values.costPrice);
+      const paidAmount = roundMoney(values.paidAmount ?? 0);
+      if (paidAmount > initialStockTotal) return { ok: false, message: "Amount paid cannot exceed the total cost of the opening stock." };
       if (values.inStockQuantity > 0 && !values.capitalId) return { ok: false, message: "Select a capital account for the opening stock." };
       if (values.inStockQuantity > 0 && values.capitalId) {
         const capitalAvailable = getCapitalSummary(values.capitalId, data.capitalEntries, data.transactions, data.supplierPayments).available;
@@ -208,18 +215,20 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
             vendor_contact_number: supplier.contactNumber,
             vendor_company: supplier.company,
             capital_id: values.capitalId ?? null,
+            paid_amount: paidAmount,
           },
         });
         if (error) return { ok: false, message: readableRpcError(error.message, "We could not save this product.") };
-        return refreshRemoteStore(["products", "suppliers", "transactions"]);
+        return refreshRemoteStore(["products", "suppliers", "transactions", "supplierPayments"]);
       }
       const productId = makeId("product");
       const product = { ...values, name, sku, brand, model, color, imageSource, vendorName: supplier.name, vendorContactNumber: supplier.contactNumber, vendorCompany: supplier.company, id: productId, sold: 0, received: values.inStockQuantity };
       const createdAt = new Date().toISOString();
       const { date, month } = getDateParts();
       const total = initialStockTotal;
-      const purchaseTransaction: Transaction | null = values.inStockQuantity > 0 ? { id: makeId("purchase"), type: "purchase", invoiceNumber: createInvoiceNumber(date, [...data.transactions.filter((record) => record.type !== "transfer"), ...data.expenses]), source: "supplier", name: product.name, productId, unitCost: values.costPrice, party: supplier.name, supplierId: supplier.id, supplierContactNumber: supplier.contactNumber, supplierCompany: supplier.company, quantity: values.inStockQuantity, amount: total, paidAmount: 0, outstandingAmount: total, fundingSource: "capital", capitalId: values.capitalId, time: "Just now", createdAt, date, month } : null;
-      commit({ ...data, products: [...data.products, product], transactions: purchaseTransaction ? [purchaseTransaction, ...data.transactions] : data.transactions, suppliers: existingSupplier ? data.suppliers : [supplier, ...data.suppliers] });
+      const purchaseTransaction: Transaction | null = values.inStockQuantity > 0 ? { id: makeId("purchase"), type: "purchase", invoiceNumber: createInvoiceNumber(date, [...data.transactions.filter((record) => record.type !== "transfer"), ...data.expenses]), source: "supplier", name: product.name, productId, unitCost: values.costPrice, party: supplier.name, supplierId: supplier.id, supplierContactNumber: supplier.contactNumber, supplierCompany: supplier.company, quantity: values.inStockQuantity, amount: total, paidAmount, outstandingAmount: roundMoney(total - paidAmount), fundingSource: "capital", capitalId: values.capitalId, time: "Just now", createdAt, date, month } : null;
+      const payment = purchaseTransaction && paidAmount > 0 ? { id: makeId("payment"), supplierId: supplier.id, amount: paidAmount, note: "Paid with purchase", capitalId: values.capitalId, purchaseTransactionId: purchaseTransaction.id, date, time: "Just now", createdAt } : null;
+      commit({ ...data, products: [...data.products, product], transactions: purchaseTransaction ? [purchaseTransaction, ...data.transactions] : data.transactions, suppliers: existingSupplier ? data.suppliers : [supplier, ...data.suppliers], supplierPayments: payment ? [payment, ...data.supplierPayments] : data.supplierPayments });
       return { ok: true };
     },
     updateProduct: async (id, values) => {
@@ -240,7 +249,7 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       const supplier = existingSupplier ?? { id: makeId("supplier"), name: vendorName, contactNumber: vendorContact, company: vendorCompany, createdAt: new Date().toISOString() };
       const existingProduct = data.products.find((product) => product.id === id);
       if (!existingProduct) return { ok: false, message: "This product no longer exists." };
-      if (values.inStockQuantity > existingProduct.inStockQuantity) return { ok: false, message: "Stock increases must be recorded with Add stock so the purchase can be charged to capital." };
+      if (values.inStockQuantity > existingProduct.inStockQuantity) return { ok: false, message: "Stock increases must be recorded through Inventory's product receiving workflow." };
       if (isSupabaseConfigured()) {
         const supabase = createSupabaseBrowserClient();
         if (!workspaceId || !supabase) return { ok: false, message: "Your workspace session is missing. Please sign in again." };
@@ -392,54 +401,6 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
         return refreshRemoteStore(["suppliers", "transactions", "supplierPayments"]);
       }
       commit({ ...data, suppliers: data.suppliers.filter((supplier) => supplier.id !== id) });
-      return { ok: true };
-    },
-    addPurchase: async (values) => {
-      const product = data.products.find((item) => item.id === values.productId);
-      if (!product) return { ok: false, message: "Add a product before recording stock." };
-      const supplierName = values.vendorName.trim();
-      const supplierContact = normalizeContact(values.supplierContactNumber);
-      const supplierCompany = values.supplierCompany?.trim() ?? "";
-      if (ownerContact && ownerContact === supplierContact) return { ok: false, message: "The business owner's number cannot be used as a supplier contact." };
-      const supplierConflict = data.suppliers.find((supplier) => supplier.id !== values.supplierId && supplierContact && supplier.contactNumber === supplierContact);
-      if (supplierConflict) return { ok: false, message: "This supplier contact number is already assigned to another supplier." };
-      if (data.customers.some((customer) => customer.contactNumber === supplierContact)) return { ok: false, message: "This contact number belongs to a customer and cannot be reused for a supplier." };
-      const existingSupplier = data.suppliers.find((supplier) => supplier.id === values.supplierId);
-      const supplier = existingSupplier ? { ...existingSupplier, name: supplierName, contactNumber: supplierContact, company: supplierCompany } : { id: makeId("supplier"), name: supplierName, contactNumber: supplierContact, company: supplierCompany, createdAt: new Date().toISOString() };
-      const total = roundMoney(values.quantity * values.unitCost);
-      if (values.paidAmount > total) return { ok: false, message: "Paid amount cannot exceed the purchase total." };
-      const capitalId = values.fundingSource === "capital" ? values.capitalId : undefined;
-      if (values.fundingSource === "capital") {
-        if (!capitalId) return { ok: false, message: "Select a capital account for capital-funded stock." };
-        const capitalAvailable = getCapitalSummary(capitalId, data.capitalEntries, data.transactions, data.supplierPayments).available;
-        if (total > capitalAvailable) return { ok: false, message: `The purchase cannot be completed due to insufficient capital. Available capital: ${capitalAvailable.toFixed(2)}; purchase total: ${total.toFixed(2)}.` };
-      }
-      if (isSupabaseConfigured()) {
-        const supabase = createSupabaseBrowserClient();
-        if (!workspaceId || !supabase) return { ok: false, message: "Your workspace session is missing. Please sign in again." };
-        const { error } = await supabase.rpc("record_purchase", {
-          target_workspace_id: workspaceId,
-          purchase_payload: {
-            product_id: values.productId,
-            supplier_id: values.supplierId || null,
-            vendor_name: supplierName,
-            supplier_contact_number: supplierContact,
-            supplier_company: supplierCompany,
-            quantity: values.quantity,
-            unit_cost: values.unitCost,
-            paid_amount: values.paidAmount,
-            funding_source: values.fundingSource,
-            capital_id: capitalId ?? null,
-          },
-        });
-        if (error) return { ok: false, message: readableRpcError(error.message, "We could not record this purchase.") };
-        return refreshRemoteStore(["products", "transactions", "suppliers", "supplierPayments", "capitalEntries"]);
-      }
-      const { date, month } = getDateParts();
-      const transaction: Transaction = { id: makeId("purchase"), type: "purchase", invoiceNumber: createInvoiceNumber(date, [...data.transactions.filter((record) => record.type !== "transfer"), ...data.expenses]), name: product.name, productId: product.id, unitCost: values.unitCost, party: supplier.name, supplierId: supplier.id, supplierContactNumber: supplier.contactNumber, supplierCompany: supplierCompany, quantity: values.quantity, amount: total, paidAmount: values.paidAmount, outstandingAmount: roundMoney(total - values.paidAmount), fundingSource: values.fundingSource, capitalId, source: "supplier", time: "Just now", createdAt: new Date().toISOString(), date, month };
-      const nextSuppliers = existingSupplier ? data.suppliers.map((item) => item.id === supplier.id ? supplier : item) : [supplier, ...data.suppliers];
-      const payment = values.paidAmount > 0 ? { id: makeId("payment"), supplierId: supplier.id, amount: values.paidAmount, note: "Paid with purchase", capitalId, purchaseTransactionId: transaction.id, date, time: "Just now", createdAt: new Date().toISOString() } : null;
-      commit({ products: data.products.map((item) => item.id === product.id ? { ...item, inStockQuantity: item.inStockQuantity + values.quantity, received: item.received + values.quantity, costPrice: values.unitCost } : item), transactions: [transaction, ...data.transactions], customers: data.customers, suppliers: nextSuppliers, supplierPayments: payment ? [payment, ...data.supplierPayments] : data.supplierPayments, expenses: data.expenses, expenseCategories: data.expenseCategories, capitalAccounts: data.capitalAccounts, capitalEntries: data.capitalEntries });
       return { ok: true };
     },
     updatePurchase: async (id, values) => {
@@ -739,7 +700,7 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       if (!isBuyback && givenProduct.id === receivedProduct?.id) return { ok: false, message: "The trade-in and replacement phone must be different products." };
       if (!Number.isInteger(values.givenQuantity) || values.givenQuantity <= 0 || (!isBuyback && (!Number.isInteger(receivedQuantity) || receivedQuantity <= 0))) return { ok: false, message: "Quantities must be whole numbers greater than zero." };
       if (values.tradeInUnitValue <= 0 || (!isBuyback && receivedUnitSellingPrice <= 0)) return { ok: false, message: "Trade-in value and selling price must be greater than zero." };
-      if (!isBuyback && receiveSource === "inventory" && receivedProduct && receivedQuantity > receivedProduct.inStockQuantity) return { ok: false, message: `${receivedProduct.name} only has ${receivedProduct.inStockQuantity} units available. Choose supplier arrangement or add stock first.` };
+      if (!isBuyback && receiveSource === "inventory" && receivedProduct && receivedQuantity > receivedProduct.inStockQuantity) return { ok: false, message: `${receivedProduct.name} only has ${receivedProduct.inStockQuantity} units available. Record incoming stock through Inventory first.` };
       const contactNumber = normalizeContact(values.customerContactNumber);
       const customerCode = normalizeCode(values.customerCode);
       if (ownerContact && ownerContact === contactNumber) return { ok: false, message: "The business owner's number cannot be used as a customer contact." };
@@ -756,7 +717,7 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       const exchangeId = makeId("exchange");
       const { date, month } = getDateParts();
       if (!isBuyback && receiveSource === "supplier" && receivedProduct) {
-        return { ok: false, message: "Supplier-arranged replacement stock must be recorded from Add stock so the full purchase can be charged to capital." };
+        return { ok: false, message: "Supplier-arranged replacement stock must be recorded through Inventory so the full purchase can be charged to capital." };
       }
 
       if (isSupabaseConfigured()) {
@@ -909,7 +870,20 @@ export function ErpStoreProvider({ children, workspaceId: requestedWorkspaceId =
       commit({ products: nextProducts, transactions: data.transactions.map((transaction) => transaction.id === id ? updatedSale : transaction), customers: data.customers.map((customer) => customer.id === sale.customerId ? { ...customer, name: values.customerName.trim() } : customer), suppliers: data.suppliers, supplierPayments: data.supplierPayments, expenses: data.expenses, expenseCategories: data.expenseCategories, capitalAccounts: data.capitalAccounts, capitalEntries: data.capitalEntries });
       return { ok: true };
     },
-    });
+    }) as StoreContextValue;
+    const mutableValue = nextValue as unknown as Record<(typeof mutationKeys)[number], (...args: never[]) => Promise<unknown>>;
+    for (const key of mutationKeys) {
+      const action = mutableValue[key];
+      mutableValue[key] = async (...args: never[]) => {
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("erp:operation-start"));
+        try {
+          return await action(...args);
+        } finally {
+          if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("erp:operation-end"));
+        }
+      };
+    }
+    return nextValue;
   }, [configured, hydrated, ownerContact, remoteData, refreshRemoteStore, storeData, workspaceId]);
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
