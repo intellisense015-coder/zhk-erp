@@ -37,7 +37,6 @@ export default function ResetPasswordPage() {
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState(false);
   const [returnTo, setReturnTo] = useState("/dashboard");
-  const [invitationSetup, setInvitationSetup] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -45,9 +44,7 @@ export default function ResetPasswordPage() {
       const params = new URL(window.location.href).searchParams;
       const nextPath = safeNextPath(params.get("next"));
       setReturnTo(nextPath);
-      const isInvitationSetup = params.get("invite") === "1" && nextPath.startsWith("/invite/accept?invitation=");
-      const hasRecoveryLink = !isInvitationSetup && params.has("code");
-      setInvitationSetup(isInvitationSetup);
+      const hasRecoveryLink = params.has("code");
 
       const supabase = createSupabaseBrowserClient();
       if (!supabase) {
@@ -91,12 +88,10 @@ export default function ResetPasswordPage() {
         return;
       }
 
-      if (!isInvitationSetup) {
-        const recoveryStatus = await fetch("/api/auth/password-recovery/status", { cache: "no-store" });
-        if (!recoveryStatus.ok) {
-          setError("This password reset session is invalid or expired. Request a new link and try again.");
-          return;
-        }
+      const recoveryStatus = await fetch("/api/auth/password-recovery/status", { cache: "no-store" });
+      if (!recoveryStatus.ok) {
+        setError("This password reset session is invalid or expired. Request a new link and try again.");
+        return;
       }
       setReady(true);
     };
@@ -130,10 +125,7 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    const updatePayload = invitationSetup
-      ? { password, data: { password_initialized: true } }
-      : { password };
-    const { error: updateError } = await supabase.auth.updateUser(updatePayload);
+    const { error: updateError } = await supabase.auth.updateUser({ password });
     if (updateError) {
       setError(passwordUpdateMessage(updateError.message));
       setSaving(false);
@@ -145,5 +137,5 @@ export default function ResetPasswordPage() {
     router.replace(`/login?reset=success&next=${encodeURIComponent(returnTo)}`);
   };
 
-  return <main className="auth-page"><section className="auth-card"><Link href="/login" className="auth-link">← Back to sign in</Link><div className="mt-7"><p className="erp-eyebrow">{invitationSetup ? "Solexa workspace access" : "Account recovery"}</p><h1 className="auth-title">{invitationSetup ? "Set your password" : "Choose a new password"}</h1><p className="auth-subtitle">{invitationSetup ? "Create your password first. You will then sign in, set up Microsoft Authenticator, and enter your workspace." : "Use at least 8 characters. Your recovery session will end after the password changes."}</p></div><form className="auth-form" onSubmit={submit}><Field label="New password" type="password" required autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /><Field label="Confirm password" type="password" required autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />{error && <p className="auth-field-error" role="alert">{error}</p>}<Button type="submit" variant="brand" loading={saving} disabled={!ready}>{invitationSetup ? "Save password" : "Update password"} <span aria-hidden>→</span></Button></form></section></main>;
+  return <main className="auth-page"><section className="auth-card"><Link href="/login" className="auth-link">← Back to sign in</Link><div className="mt-7"><p className="erp-eyebrow">Account recovery</p><h1 className="auth-title">Choose a new password</h1><p className="auth-subtitle">Use at least 8 characters. Your recovery session will end after the password changes.</p></div><form className="auth-form" onSubmit={submit}><Field label="New password" type="password" required autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /><Field label="Confirm password" type="password" required autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />{error && <p className="auth-field-error" role="alert">{error}</p>}<Button type="submit" variant="brand" loading={saving} disabled={!ready}>Update password <span aria-hidden>→</span></Button></form></section></main>;
 }

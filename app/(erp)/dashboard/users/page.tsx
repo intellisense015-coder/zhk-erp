@@ -1,10 +1,11 @@
 "use client";
 
-import { CheckCircle2, MailPlus, Plus, RefreshCw, ShieldCheck, UserRound, UsersRound, X } from "lucide-react";
+import { CheckCircle2, Pencil, RefreshCw, ShieldCheck, UserRound, UsersRound, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "../../../../components/primitives/button";
 import { Notification, type NotificationVariant } from "../../../../components/primitives/notification";
-import { SelectField } from "../../../../components/primitives/primitives";
+import { Field, SelectField } from "../../../../components/primitives/primitives";
 import { UsersPageSkeleton } from "../../../../components/erp/page-skeletons";
 import { createSupabaseBrowserClient } from "../../../../lib/supabase/browser";
 import { isSupabaseConfigured } from "../../../../lib/supabase/config";
@@ -26,18 +27,8 @@ type WorkspaceMember = {
   status: MemberStatus;
   permissions: PermissionMap;
 };
-type Invitation = {
-  invitation_id: string;
-  email: string;
-  member_name: string;
-  contact_number: string;
-  role: ManagedRole;
-  status: "pending" | "accepted" | "expired" | "revoked";
-  permission_snapshot: PermissionMap;
-  expires_at: string;
-};
 type Notice = { message: string; variant: NotificationVariant } | null;
-type EditorState = { userId: string; role: ManagedRole; status: MemberStatus; permissions: PermissionMap };
+type EditorState = { userId: string; name: string; email: string; contact: string; role: ManagedRole; status: MemberStatus; permissions: PermissionMap };
 
 function cleanError(message: string) {
   return message.replace(/^.*?ERROR:\s*/i, "").trim() || "The request could not be completed.";
@@ -69,23 +60,16 @@ function togglePermission(current: PermissionMap, key: string, field: "can_view"
 }
 
 export default function UsersPage() {
+  const router = useRouter();
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [catalog, setCatalog] = useState<PermissionDefinition[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [contact, setContact] = useState("");
-  const [role, setRole] = useState<ManagedRole>("staff");
-  const [invitePermissions, setInvitePermissions] = useState<PermissionMap>({});
   const [editor, setEditor] = useState<EditorState | null>(null);
 
   const owner = useMemo(() => members.find((member) => member.role === "owner"), [members]);
-  const pendingInvitations = useMemo(() => invitations.filter((invitation) => invitation.status === "pending"), [invitations]);
 
   const loadAccess = async () => {
     const supabase = createSupabaseBrowserClient();
@@ -98,12 +82,11 @@ export default function UsersPage() {
       return;
     }
 
-    const [memberResult, invitationResult, catalogResult] = await Promise.all([
+    const [memberResult, catalogResult] = await Promise.all([
       supabase.rpc("list_workspace_access_with_profile", { target_workspace_id: currentWorkspaceId }),
-      supabase.rpc("list_workspace_invitations_with_profile", { target_workspace_id: currentWorkspaceId }),
       supabase.from("permission_catalog").select("permission_key,label,description").order("sort_order"),
     ]);
-    const firstError = memberResult.error || invitationResult.error || catalogResult.error;
+    const firstError = memberResult.error || catalogResult.error;
     if (firstError) {
       setLoading(false);
       setNotice({ variant: "error", message: cleanError(firstError.message) });
@@ -112,8 +95,6 @@ export default function UsersPage() {
     const nextCatalog = (catalogResult.data ?? []) as PermissionDefinition[];
     setCatalog(nextCatalog);
     setMembers((memberResult.data ?? []) as WorkspaceMember[]);
-    setInvitations((invitationResult.data ?? []) as Invitation[]);
-    setInvitePermissions((current) => permissionMap(nextCatalog, current));
     setLoading(false);
   };
 
@@ -122,40 +103,21 @@ export default function UsersPage() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const resetInvite = () => {
-    setName("");
-    setEmail("");
-    setContact("");
-    setRole("staff");
-    setInvitePermissions(permissionMap(catalog));
-  };
-
-  const sendInvitation = async () => {
-    if (!workspaceId) return;
-    setSaving(true);
-    try {
-      const response = await fetch("/api/workspace/invitations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceId, name: name.trim(), email: email.trim(), contact: contact.trim(), role, permissions: invitePermissions }),
-      });
-      const result = await response.json() as { message?: string };
-      if (!response.ok) throw new Error(result.message || "The invitation could not be sent.");
-      setInviteOpen(false);
-      resetInvite();
-      setNotice({ variant: "success", message: result.message || "Invitation email sent securely." });
-      await loadAccess();
-    } catch (error) {
-      setNotice({ variant: "error", message: error instanceof Error ? error.message : "The invitation could not be sent." });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const saveMemberAccess = async () => {
     const supabase = createSupabaseBrowserClient();
     if (!supabase || !workspaceId || !editor) return;
     setSaving(true);
+    const profileResponse = await fetch("/api/workspace/members/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, userId: editor.userId, name: editor.name, email: editor.email, contact: editor.contact }),
+    });
+    const profileResult = await profileResponse.json() as { message?: string };
+    if (!profileResponse.ok) {
+      setSaving(false);
+      setNotice({ variant: "error", message: profileResult.message || "The member profile could not be updated." });
+      return;
+    }
     const { error } = await supabase.rpc("update_workspace_member_access", {
       target_workspace_id: workspaceId,
       member_user_id: editor.userId,
@@ -174,36 +136,21 @@ export default function UsersPage() {
     await loadAccess();
   };
 
-  const revokeInvitation = async (invitation: Invitation) => {
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase || !window.confirm(`Revoke the invitation for ${invitation.email}?`)) return;
-    setSaving(true);
-    const { error } = await supabase.rpc("revoke_workspace_invitation", { target_invitation_id: invitation.invitation_id });
-    setSaving(false);
-    if (error) {
-      setNotice({ variant: "error", message: cleanError(error.message) });
-      return;
-    }
-    setNotice({ variant: "success", message: "Invitation revoked securely." });
-    await loadAccess();
-  };
-
   if (loading) return <UsersPageSkeleton />;
 
   return <div className="erp-content">
     <div className="erp-page-heading">
-      <div><p className="erp-eyebrow">Workspace access</p><h1 className="erp-page-title">Users & permissions</h1><p className="erp-page-subtitle">Invite team members and control each feature from one owner-only workspace.</p></div>
-      <div className={styles.securityBadge}><ShieldCheck size={15} /><span>MFA protected</span></div>
+      <div><p className="erp-eyebrow">Workspace access</p><h1 className="erp-page-title">Users & permissions</h1><p className="erp-page-subtitle">Manage workspace members and control each feature from one owner-only workspace.</p></div>
+      <div className="flex items-center gap-3"><Button type="button" variant="brand" className="inventory-add-product-button font-sans text-sm font-medium text-white min-h-10 px-4 rounded-[15px] gap-2" onClick={() => router.push("/settings")}><Pencil size={14} />Edit profile</Button><div className={styles.securityBadge}><ShieldCheck size={15} /><span>MFA protected</span></div></div>
     </div>
 
     <section className={styles.summaryGrid} aria-label="Workspace access summary">
       <div className={styles.summaryCard}><span className={styles.summaryIcon}><UsersRound size={16} /></span><div><p>Active members</p><strong>{members.filter((member) => member.status === "active").length}</strong></div></div>
-      <div className={styles.summaryCard}><span className={`${styles.summaryIcon} ${styles.managerIcon}`}><MailPlus size={16} /></span><div><p>Pending invites</p><strong>{pendingInvitations.length}</strong></div></div>
       <div className={styles.summaryCard}><span className={`${styles.summaryIcon} ${styles.staffIcon}`}><ShieldCheck size={16} /></span><div><p>Available features</p><strong>{catalog.length}</strong></div></div>
     </section>
 
     <section className={`erp-card ${styles.managementCard}`}>
-      <div className={styles.cardHeading}><div><h2>Workspace members</h2><p>Only the owner can invite, edit, or deactivate members.</p></div>{owner && <span className={styles.ownerPill}>Owner protected</span>}</div>
+      <div className={styles.cardHeading}><div><h2>Workspace members</h2><p>Only the owner can edit or deactivate members.</p></div>{owner && <span className={styles.ownerPill}>Owner protected</span>}</div>
       <div className={styles.tableWrap}><table className={styles.accessTable}><thead><tr><th>Member</th><th>Contact</th><th>Role</th><th>Status</th><th>Access</th><th /></tr></thead><tbody>
         {members.map((member) => <tr key={member.user_id}>
           <td><div className={styles.memberIdentity}><span className={styles.memberAvatar}><UserRound size={16} /></span><div><strong>{member.member_name || member.email || "Workspace owner"}</strong><span>{member.email || "No email available"}</span></div></div></td>
@@ -211,20 +158,12 @@ export default function UsersPage() {
           <td><span className={`${styles.rolePill} ${member.role === "owner" ? styles.ownerRole : ""}`}>{member.role}</span></td>
           <td><span className={`${styles.statusPill} ${member.status === "active" ? styles.activeStatus : styles.inactiveStatus}`}>{member.status}</span></td>
           <td>{member.role === "owner" ? "All features" : `${countAccess(member.permissions)} feature${countAccess(member.permissions) === 1 ? "" : "s"}`}</td>
-          <td>{member.role !== "owner" && <button type="button" className={styles.textButton} disabled={saving} onClick={() => setEditor({ userId: member.user_id, role: member.role as ManagedRole, status: member.status, permissions: permissionMap(catalog, member.permissions) })}>Manage</button>}</td>
+          <td>{member.role !== "owner" && <Button type="button" variant="secondary" disabled={saving} onClick={() => setEditor({ userId: member.user_id, name: member.member_name, email: member.email, contact: member.contact_number, role: member.role as ManagedRole, status: member.status, permissions: permissionMap(catalog, member.permissions) })}><Pencil size={13} />Edit</Button>}</td>
         </tr>)}
       </tbody></table></div>
     </section>
 
-    <button type="button" className={styles.addMemberCard} onClick={() => setInviteOpen(true)}>
-      <span className={styles.addMemberIcon}><Plus size={22} /></span><span><strong>Add team member</strong><small>Invite by email and set feature access</small></span><MailPlus size={20} />
-    </button>
-
-    {pendingInvitations.length > 0 && <section className={`erp-card ${styles.managementCard}`}><div className={styles.cardHeading}><div><h2>Pending invitations</h2><p>Invitations expire automatically after seven days.</p></div></div><div className={styles.invitationList}>{pendingInvitations.map((invitation) => <div className={styles.invitationRow} key={invitation.invitation_id}><div><strong>{invitation.member_name || invitation.email}</strong><span>{invitation.email} · {invitation.role} · {countAccess(invitation.permission_snapshot)} features</span></div><button type="button" className={styles.textButton} disabled={saving} onClick={() => void revokeInvitation(invitation)}>Revoke</button></div>)}</div></section>}
-
-    {inviteOpen && <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="invite-member-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setInviteOpen(false); }}><div className={styles.modalCard}><div className={styles.modalHeading}><div><p className="erp-eyebrow">Owner control</p><h2 id="invite-member-title">Add team member</h2><p>They will receive a secure Supabase invitation email. Access starts only after they accept and complete Microsoft Authenticator MFA.</p></div><button type="button" className={styles.closeButton} onClick={() => setInviteOpen(false)} aria-label="Close invite dialog"><X size={18} /></button></div><div className={styles.formGrid}><label className={styles.inputLabel}><span>Full name</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Ali Asgher" autoComplete="name" maxLength={120} /></label><label className={styles.inputLabel}><span>Work email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="team.member@company.com" autoComplete="email" maxLength={320} /></label><label className={styles.inputLabel}><span>Contact number</span><input value={contact} onChange={(event) => setContact(event.target.value)} placeholder="0300 1234567" autoComplete="tel" maxLength={32} /></label><SelectField label="Role" value={role} onChange={(event) => setRole(event.target.value as ManagedRole)}><option value="staff">Staff</option><option value="manager">Manager</option></SelectField></div><PermissionMatrix catalog={catalog} value={invitePermissions} onChange={setInvitePermissions} /><div className={styles.formActions}><Button variant="secondary" onClick={() => setInviteOpen(false)}>Cancel</Button><Button variant="brand" loading={saving} onClick={() => void sendInvitation()}><MailPlus size={15} />Send invitation</Button></div></div></div>}
-
-    {editor && <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="member-access-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditor(null); }}><div className={styles.modalCard}><div className={styles.modalHeading}><div><p className="erp-eyebrow">Owner control</p><h2 id="member-access-title">Manage member access</h2><p>Changes are audited and take effect immediately after saving.</p></div><button type="button" className={styles.closeButton} onClick={() => setEditor(null)} aria-label="Close access dialog"><X size={18} /></button></div><div className={styles.editorGrid}><SelectField label="Role" value={editor.role} onChange={(event) => setEditor({ ...editor, role: event.target.value as ManagedRole })}><option value="staff">Staff</option><option value="manager">Manager</option></SelectField><SelectField label="Account status" value={editor.status} onChange={(event) => setEditor({ ...editor, status: event.target.value as MemberStatus })}><option value="active">Active</option><option value="deactivated">Deactivated</option></SelectField></div><PermissionMatrix catalog={catalog} value={editor.permissions} onChange={(permissions) => setEditor({ ...editor, permissions })} /><div className={styles.formActions}><Button variant="secondary" onClick={() => setEditor(null)}>Cancel</Button><Button variant="brand" loading={saving} onClick={() => void saveMemberAccess()}><CheckCircle2 size={15} />Save access</Button></div></div></div>}
+    {editor && <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="member-access-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditor(null); }}><div className={styles.modalCard}><div className={styles.modalHeading}><div><p className="erp-eyebrow">Owner control</p><h2 id="member-access-title">Edit member</h2><p>Update profile details and permissions. Email changes may require confirmation.</p></div><button type="button" className={styles.closeButton} onClick={() => setEditor(null)} aria-label="Close access dialog"><X size={18} /></button></div><div className={styles.editorGrid}><Field label="Full name" value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} /><Field label="Work email" type="email" value={editor.email} onChange={(event) => setEditor({ ...editor, email: event.target.value })} /><Field label="Contact number" type="tel" value={editor.contact} onChange={(event) => setEditor({ ...editor, contact: event.target.value })} /><SelectField label="Role" value={editor.role} onChange={(event) => setEditor({ ...editor, role: event.target.value as ManagedRole })}><option value="staff">Staff</option><option value="manager">Manager</option></SelectField><SelectField label="Account status" value={editor.status} onChange={(event) => setEditor({ ...editor, status: event.target.value as MemberStatus })}><option value="active">Active</option><option value="deactivated">Deactivated</option></SelectField></div><PermissionMatrix catalog={catalog} value={editor.permissions} onChange={(permissions) => setEditor({ ...editor, permissions })} /><div className={styles.formActions}><Button variant="secondary" onClick={() => setEditor(null)}>Cancel</Button><Button variant="brand" loading={saving} onClick={() => void saveMemberAccess()}><CheckCircle2 size={15} />Save member</Button></div></div></div>}
 
   <div className={styles.protectionNote}><CheckCircle2 size={15} /><button type="button" className={styles.refreshButton} onClick={() => void loadAccess()} aria-label="Refresh access data"><RefreshCw size={14} /></button></div>
     <Notification message={notice?.message} variant={notice?.variant ?? "success"} onDismiss={() => setNotice(null)} />

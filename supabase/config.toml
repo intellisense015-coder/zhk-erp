@@ -244,11 +244,6 @@ otp_expiry = 3600
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
 
-# The invite template sends a one-time token_hash to the server callback.
-[auth.email.template.invite]
-subject = "You're invited to Solexa"
-content_path = "./supabase/templates/invite.html"
-
 [auth.email.notification.password_changed]
 enabled = true
 subject = "Your Solexa password was changed"

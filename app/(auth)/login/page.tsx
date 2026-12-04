@@ -21,7 +21,12 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<LoginFormValues>({ resolver: zodResolver(loginSchema), defaultValues: { email: "", password: "" } });
   useEffect(() => {
-    if (new URL(window.location.href).searchParams.get("reset") === "success") {
+    const params = new URL(window.location.href).searchParams;
+    if (params.get("error") === "session_invalid") {
+      const timer = window.setTimeout(() => setAuthError("This sign-in link is invalid or expired. Please sign in again."), 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (params.get("reset") === "success") {
       const timer = window.setTimeout(() => setNotice("Your password was reset successfully. Sign in with your new password."), 0);
       return () => window.clearTimeout(timer);
     }

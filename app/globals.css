@@ -651,12 +651,21 @@ input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
   z-index: 2000 !important;
   isolation: isolate;
 }
+[data-sileo-viewport] [data-sileo-pill],
+[data-sileo-viewport] [data-sileo-body] {
+  fill: #f8fafc !important;
+}
 [data-sileo-viewport] [data-sileo-title] {
-  color: var(--text-primary) !important;
   font-weight: 800 !important;
 }
+[data-sileo-viewport] [data-sileo-title][data-state="success"] {
+  color: #087f5b !important;
+}
+[data-sileo-viewport] [data-sileo-title][data-state="error"] {
+  color: #b42333 !important;
+}
 [data-sileo-viewport] [data-sileo-description] {
-  color: var(--text-primary) !important;
+  color: #172033 !important;
   font-weight: 600 !important;
   line-height: 1.45 !important;
   text-shadow: none !important;

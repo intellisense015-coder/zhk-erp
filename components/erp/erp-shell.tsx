@@ -10,15 +10,8 @@ import { ErpStoreProvider } from "../../lib/erp-store";
 import { defaultBusinessProfile, getOwnerDisplayName, readBusinessProfile, type BusinessProfile } from "../../lib/business-profile";
 import { createSupabaseBrowserClient } from "../../lib/supabase/browser";
 import { isLocalOnlyMode, isSupabaseConfigured } from "../../lib/supabase/config";
-import { canViewPermission, editablePermissionKeys, firstPermittedPath, invitationAcceptPath, loadCurrentWorkspaceAccess, passwordSetupPath, permissionForPath, safeInvitationId, visiblePermissionKeys, type WorkspaceAccess } from "../../lib/supabase/access";
-
-function invitationIdFromUser(user: { user_metadata?: Record<string, unknown> }) {
-  return safeInvitationId(user.user_metadata?.workspace_invitation_id);
-}
-
-function passwordWasInitialized(user: { user_metadata?: Record<string, unknown> }) {
-  return user.user_metadata?.password_initialized === true;
-}
+import { canViewPermission, editablePermissionKeys, firstPermittedPath, loadCurrentWorkspaceAccess, permissionForPath, visiblePermissionKeys, type WorkspaceAccess } from "../../lib/supabase/access";
+import { WorkspaceAccessProvider } from "../providers/workspace-access-provider";
 
 function roleLabel(role: WorkspaceAccess["role"] | undefined) {
   return role ? role.charAt(0).toUpperCase() + role.slice(1) : "Workspace member";
@@ -62,11 +55,9 @@ export function ErpShell({ children }: { children: ReactNode }) {
       let resolvedProfile: BusinessProfile | null = null;
 
       if (isSupabaseConfigured()) {
-        // Never render ERP content from a legacy implicit-flow invitation.
-        // Supabase places bearer tokens in the URL fragment for that flow;
-        // the fragment is client-visible and must be rejected even though it
-        // is not sent to the server. New invitations must use /auth/confirm
-        // with a one-time token_hash instead.
+        // Never render ERP content from a legacy implicit-flow session. A
+        // bearer token in the URL fragment is client-visible and must not be
+        // accepted as an application session.
         const currentUrl = new URL(window.location.href);
         const hashParams = new URLSearchParams(currentUrl.hash.replace(/^#/, ""));
         const hasLegacySessionToken = Boolean(hashParams.get("access_token") || hashParams.get("refresh_token"));
@@ -74,7 +65,7 @@ export function ErpShell({ children }: { children: ReactNode }) {
           window.history.replaceState({}, document.title, `${currentUrl.pathname}${currentUrl.search}`);
           const supabase = createSupabaseBrowserClient();
           await supabase?.auth.signOut({ scope: "local" });
-          router.replace("/login?error=invitation_link_invalid");
+          router.replace("/login?error=session_invalid");
           return;
         }
 
@@ -87,15 +78,6 @@ export function ErpShell({ children }: { children: ReactNode }) {
         const { data: userData, error: userError } = await supabase.auth.getUser();
         if (!userData.user || userError) {
           router.replace("/login");
-          return;
-        }
-
-        const invitationId = invitationIdFromUser(userData.user);
-        if (invitationId && !passwordWasInitialized(userData.user)) {
-          if (window.location.hash) {
-            window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.search}`);
-          }
-          router.replace(passwordSetupPath(invitationId));
           return;
         }
 
@@ -113,18 +95,13 @@ export function ErpShell({ children }: { children: ReactNode }) {
 
         const hasVerifiedTotp = factors.totp.some((factor) => factor.status === "verified");
         if (!hasVerifiedTotp || assurance.currentLevel !== "aal2") {
-          const next = invitationId ? invitationAcceptPath(invitationId) : pathname;
-          router.replace(`/mfa?next=${encodeURIComponent(next)}`);
+          router.replace(`/mfa?next=${encodeURIComponent(pathname)}`);
           return;
         }
 
         const accessResult = await loadCurrentWorkspaceAccess(supabase);
         if (!active) return;
         if (!accessResult.data) {
-          if (invitationId) {
-            router.replace(invitationAcceptPath(invitationId));
-            return;
-          }
           // A self-service account may have a completed local profile but no
           // durable workspace yet (for example after the auth migration or a
           // cleared browser session). Send it through setup so create_workspace
@@ -188,5 +165,5 @@ export function ErpShell({ children }: { children: ReactNode }) {
   const userRole = roleLabel(workspaceAccess?.role);
   if (configurationError) return <div className="solexa-refresh-cover" role="alert" aria-label="Secure backend configuration required"><Image src="/solexa-logo.png" alt="Solexa" width={64} height={64} priority className="solexa-refresh-logo" /><strong>solexa</strong><span>secure backend configuration required</span></div>;
   if (!accessChecked || (isSupabaseConfigured() && checkedPath !== pathname)) return <div className="solexa-refresh-cover" role="status" aria-label="Checking workspace access"><Image src="/solexa-logo.png" alt="Solexa" width={64} height={64} priority className="solexa-refresh-logo" /><strong>solexa</strong><span>checking workspace access</span></div>;
-  return <ErpStoreProvider workspaceId={workspaceAccess?.workspaceId} ownerContactNumber={profile?.contactNumber}><div className="erp-shell"><Toaster position="top-right" theme="system" offset={{ top: 76, right: 24 }} /><OsSidebar currentPath={pathname} mobileOpen={mobileOpen} onMobileOpenChange={setMobileOpen} onCollapsedChange={setSidebarCollapsed} onNavigate={navigate} onSignOut={signOut} userName={userName} userRole={userRole} appName="Solexa" visiblePermissionKeys={visibleKeys} /><main className={`erp-main ${sidebarCollapsed ? "sidebar-collapsed" : "sidebar-expanded"}`}><OsHeader userName={userName} userRole={userRole} pageTitle={pathname.slice(1) || "dashboard"} onOpenMobileMenu={() => setMobileOpen(true)} onNavigate={navigate} onSignOut={signOut} visiblePermissionKeys={visibleKeys} editablePermissionKeys={editableKeys} /><div key={pathname} className="erp-route-transition">{children}</div></main>{showRefreshCover && <div className="solexa-refresh-cover" role="status" aria-label="Loading Solexa"><Image src="/solexa-logo.png" alt="Solexa" width={64} height={64} priority className="solexa-refresh-logo" /><strong>solexa</strong><span>by intellisense</span></div>}</div></ErpStoreProvider>;
+  return <ErpStoreProvider workspaceId={workspaceAccess?.workspaceId} ownerContactNumber={profile?.contactNumber}><WorkspaceAccessProvider access={workspaceAccess}><div className="erp-shell"><Toaster position="top-right" theme="system" offset={{ top: 76, right: 24 }} /><OsSidebar currentPath={pathname} mobileOpen={mobileOpen} onMobileOpenChange={setMobileOpen} onCollapsedChange={setSidebarCollapsed} onNavigate={navigate} onSignOut={signOut} userName={userName} userRole={userRole} appName="Solexa" visiblePermissionKeys={visibleKeys} /><main className={`erp-main ${sidebarCollapsed ? "sidebar-collapsed" : "sidebar-expanded"}`}><OsHeader userName={userName} userRole={userRole} pageTitle={pathname.slice(1) || "dashboard"} onOpenMobileMenu={() => setMobileOpen(true)} onNavigate={navigate} onSignOut={signOut} visiblePermissionKeys={visibleKeys} editablePermissionKeys={editableKeys} /><div key={pathname} className="erp-route-transition">{children}</div></main>{showRefreshCover && <div className="solexa-refresh-cover" role="status" aria-label="Loading Solexa"><Image src="/solexa-logo.png" alt="Solexa" width={64} height={64} priority className="solexa-refresh-logo" /><strong>solexa</strong><span>by intellisense</span></div>}</div></WorkspaceAccessProvider></ErpStoreProvider>;
 }

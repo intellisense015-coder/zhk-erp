@@ -17,7 +17,6 @@ const publicPaths = new Set([
   '/api/auth/password-recovery/clear',
   '/reset-password',
   '/access-denied',
-  '/auth/callback',
   '/auth/confirm',
 ])
 

@@ -33,10 +33,37 @@ test("latest migrations remain ordered and are present in the repository", async
     "20261201120000_allow_duplicate_product_variants.sql",
     "20261201130000_remove_product_uniqueness_constraints.sql",
     "20261202100000_record_product_supplier_payment.sql",
+    "20261203100000_invitation_expiry_24_hours.sql",
+    "20261203110000_member_profile_editing.sql",
+    "20261203120000_workspace_member_owner_profile_display.sql",
+    "20261203130000_disable_workspace_invitations.sql",
   ];
   const contents = await Promise.all(files.map(migration));
-  assert.equal(contents.length, 10);
+  assert.equal(contents.length, 14);
   assert.ok(contents.every((content) => content.trim().length > 0));
+});
+
+test("removed invitation workflow has no callable client RPCs", async () => {
+  const sql = await migration("20261203130000_disable_workspace_invitations.sql");
+  assert.match(sql, /drop function if exists public\.create_workspace_invitation_with_profile/i);
+  assert.match(sql, /drop function if exists public\.accept_workspace_invitation/i);
+  assert.match(sql, /revoke all on table public\.workspace_invitations from anon, authenticated/i);
+});
+
+test("member profile editing updates the safe profile fields", async () => {
+  const sql = await migration("20261203110000_member_profile_editing.sql");
+  assert.match(sql, /update_workspace_member_profile/i);
+  assert.match(sql, /workspace_members/i);
+  assert.match(sql, /member_name = normalized_name/i);
+  assert.match(sql, /contact_number = normalized_contact/i);
+});
+
+test("workspace member listing includes owner business profile contact details", async () => {
+  const sql = await migration("20261203120000_workspace_member_owner_profile_display.sql");
+  assert.match(sql, /list_workspace_access_with_profile/i);
+  assert.match(sql, /owner_contact_number/i);
+  assert.match(sql, /coalesce\(nullif\(member\.contact_number/i);
+  assert.match(sql, /owner_email/i);
 });
 
 test("opening-stock product RPC records the amount paid with the supplier purchase", async () => {
